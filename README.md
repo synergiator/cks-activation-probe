@@ -1,16 +1,39 @@
 # CKS activation probe
 
-A read-only lab probe for **Apache CloudStack Kubernetes Service (CKS)**. Its purpose is to tell whether a particular lab identity can call `listKubernetesClusters`, before or after an operator enables CKS globally. It does not enable the service, provision Kubernetes, or change role policy.
+A read-only lab probe for **Apache CloudStack Kubernetes Service (CKS)**. It checks whether one lab identity can call `listKubernetesClusters` before or after an operator enables CKS globally. Run it with separate standard and beta accounts to see whether their effective API access matches the rollout plan.
 
-The working design is in [the rollout decision record](docs/design.md). This is an independent experiment, not an Apache CloudStack project.
+**It changes nothing.** It does not enable CKS, edit roles, provision clusters, or retrieve kubeconfigs. An accepted empty list is a valid result; it does not establish provisioning readiness or certify isolation. This is an independent experiment, not an Apache CloudStack project.
 
-## Run one observation
+## Quick start
 
-Use Python 3.10+ and a disposable CloudStack installation you administer. The HTTPS API must have a certificate trusted by Python. Use a lab identity's existing API credentials in `CKS_API_KEY` and `CKS_SECRET_KEY`; don't put the values on the command line or in the repository. The probe uses an expiring signed POST for the read-only list command, without redirects or environment proxies.
+1. Use a disposable CloudStack installation you administer, a trusted HTTPS API endpoint, and Python 3.10 or later. The standard library is enough.
+2. Load the chosen lab identity's API credentials into `CKS_API_KEY` and `CKS_SECRET_KEY` in your shell using your local secret manager. Don't put the values in command arguments, shell history, or files in this repository.
+3. From the repository root, run:
 
-```sh
-python3 probe.py --lab-endpoint https://cloudstack.lab.example/client/api \
-  --confirm-isolated-lab --expect allowed
+   ```sh
+   python3 probe.py --lab-endpoint https://cloudstack.lab.example/client/api \
+     --confirm-isolated-lab --expect allowed
+   ```
+
+   Replace the example URL. For a project check, also supply `--project-id` with one project UUID. No request is sent without the explicit lab confirmation. It is an operator acknowledgement, not a check that the endpoint really is isolated.
+
+Example output:
+
+```json
+{"baseline":"ok","discovery":"not_listed","expected":"allowed","observed":"allowed","scope":"account"}
 ```
 
-Use `--project-id` with a single intended project UUID for a project check. The output is JSON with an observation, expected result and scope. Exit status `0` means a match, `1` a conclusive mismatch, and `2` an inconclusive observation or invalid invocation. A `denied` result means the server refused this command; it does not attribute the refusal to a particular role rule.
+- `baseline` checks a small `listVirtualMachines` request in the same scope. If it fails, the CKS call is skipped and the result is inconclusive.
+- `discovery` is an advisory account-level `listApis` signal. It is not checked in project scope and never changes the verdict.
+- `observed` is `allowed` for a valid CKS list response, `denied` for a recognized command refusal, `disabled` for the explicit disabled-plugin error, or `inconclusive` otherwise. A refusal does not identify which rule caused it.
+- **Exit codes:** `0` matched the expectation; `1` conclusive mismatch; `2` inconclusive or invalid invocation. A generic HTTP 401, unknown response, or unavailable API is not evidence that the beta boundary is working.
+
+See the [lab runbook](docs/runbook.md) for the before/after matrix and troubleshooting, and the [decision record](docs/design.md) for why account roles are the primary rollout control.
+
+## Validate offline
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+Tests use synthetic CloudStack replies and a mocked transport; they make no network requests and need no credentials. Behavior is grounded in CloudStack 4.23 documentation/source, but has not been validated against a running installation.

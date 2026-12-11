@@ -4,6 +4,7 @@ import argparse
 import base64
 from datetime import datetime, timedelta, timezone
 import hmac
+from http.client import HTTPException
 import json
 import os
 import re
@@ -13,6 +14,9 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from uuid import UUID
 
 CKS = "listKubernetesClusters"
+BASELINE = "listVirtualMachines"
+DISCOVERY = "listApis"
+COMMANDS = frozenset((CKS, BASELINE, DISCOVERY))
 MAX_BODY = 2 * 1024 * 1024
 TOKEN = re.compile(r"[A-Za-z0-9_+/=\-]+")
 
@@ -57,6 +61,15 @@ def signed_form(command, params, key, secret, now):
     return urlencode(fields).encode("ascii")
 
 
+def unique_keys(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError("duplicate JSON key")
+        result[name] = value
+    return result
+
+
 class LabClient:
     def __init__(self, endpoint, key, secret):
         self.endpoint = endpoint
@@ -66,6 +79,8 @@ class LabClient:
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
 
     def post(self, command, params):
+        if command not in COMMANDS:
+            raise ValueError("unsupported probe command")
         body = signed_form(command, params, self.key, self.secret, datetime.now(timezone.utc))
         request = Request(self.endpoint, data=body, method="POST", headers={
             "Accept": "application/json",
@@ -76,14 +91,32 @@ class LabClient:
                 response = self.opener.open(request, timeout=10)
             except HTTPError as error:
                 response = error  # A documented CloudStack error may be useful evidence.
-            with response:
-                status = response.getcode()
-                raw = response.read(MAX_BODY + 1)
+            with response as reply:
+                status = reply.getcode()
+                raw = reply.read(MAX_BODY + 1)
             if len(raw) > MAX_BODY:
                 return status, None
-            return status, json.loads(raw)
-        except (URLError, OSError, ValueError, RecursionError):
+            return status, json.loads(raw, object_pairs_hook=unique_keys)
+        except (URLError, OSError, HTTPException, ValueError, RecursionError):
             return None, None
+
+
+def list_rows(status, data, command, row_key):
+    # CloudStack omits count and the row array on an empty result.
+    if status != 200 or not isinstance(data, dict) or set(data) != {command.lower() + "response"}:
+        return None
+    payload = data[command.lower() + "response"]
+    if not isinstance(payload, dict) or not set(payload).issubset({"count", row_key}):
+        return None
+    if not payload:
+        return []
+    count = payload.get("count")
+    rows = payload.get(row_key, [])
+    if type(count) is not int or not isinstance(rows, list):
+        return None
+    if (count == 0 and not rows) or (0 < len(rows) <= count and all(isinstance(row, dict) for row in rows)):
+        return rows
+    return None
 
 
 def classify(status, data):
@@ -93,6 +126,8 @@ def classify(status, data):
     if envelope not in (CKS.lower() + "response", "errorresponse") or not isinstance(payload, dict):
         return "inconclusive"
     if "errorcode" in payload:
+        if "count" in payload or "kubernetescluster" in payload:
+            return "inconclusive"
         code, message = payload.get("errorcode"), payload.get("errortext")
         if not isinstance(message, str):
             return "inconclusive"
@@ -107,22 +142,27 @@ def classify(status, data):
         ):
             return "denied"
         return "inconclusive"
-    if status != 200 or envelope == "errorresponse":
-        return "inconclusive"
-    count = payload.get("count")
-    rows = payload.get("kubernetescluster")
-    if (not payload or (type(count) is int and count == 0 and rows in (None, []))
-            or (type(count) is int and isinstance(rows, list) and 0 < len(rows) <= count
-                and all(isinstance(row, dict) for row in rows))):
-        return "allowed"
-    return "inconclusive"
+    return "allowed" if list_rows(status, data, CKS, "kubernetescluster") is not None else "inconclusive"
+
+
+def discovery_hint(status, data):
+    apis = list_rows(status, data, DISCOVERY, "api")
+    if apis is None or any(not isinstance(api.get("name"), str) for api in apis):
+        return "unknown"
+    return "listed" if any(api["name"] == CKS for api in apis) else "not_listed"
 
 
 def check(client, project_id):
     params = {"page": "1", "pagesize": "1", "listall": "false"}
     if project_id:
         params["projectid"] = project_id
-    return {"observed": classify(*client.post(CKS, params))}
+    baseline = list_rows(*client.post(BASELINE, params), BASELINE, "virtualmachine")
+    if baseline is None:
+        return {"baseline": "failed", "observed": "inconclusive", "discovery": "not_checked"}
+    observed = classify(*client.post(CKS, params))
+    # Discovery is an account-level diagnostic; it never changes the verdict.
+    discovery = "not_checked" if project_id else discovery_hint(*client.post(DISCOVERY, {"name": CKS}))
+    return {"baseline": "ok", "observed": observed, "discovery": discovery}
 
 
 def main(argv=None):

@@ -22,3 +22,9 @@ Use the documented `listKubernetesClusters` call, without wildcards or a cluster
 - [4.23.0.0 project access checker](https://github.com/apache/cloudstack/blob/4.23.0.0/plugins/acl/project-role-based/src/main/java/org/apache/cloudstack/acl/ProjectRoleBasedApiAccessChecker.java) and [UI compute menu](https://github.com/apache/cloudstack/blob/4.23.0.0/ui/src/config/section/compute.js) — project member behavior and account-level menu metadata.
 
 The 4.23 branch above is a reference point, not a recommendation to deploy that patch level. Consult the [official security advisories](https://cloudstack.apache.org/security/) and use a supported, patched build appropriate to your lab.
+
+## Second-pass review: add a positive control and bound the claims
+
+A single refusal cannot distinguish a policy mismatch from a bad credential, invalid project, or failed transport. First run a known read-only IaaS list with the same credentials and scope. Stop if it is not accepted. Only recognize explicit CloudStack refusal/disabled messages from the reference build; unknown replies stay inconclusive. Compare the positive beta and standard cases in the same change window rather than treating one result as a standalone rollout gate.
+
+Discovery stays advisory and account-only. The [4.23 discovery implementation](https://github.com/apache/cloudstack/blob/4.23.0.0/plugins/api/discovery/src/main/java/org/apache/cloudstack/discovery/ApiDiscoveryServiceImpl.java) can take a key-specific path. It is a separate observation from invoking the command. Tests pin the distinctions between an accepted empty list, an explicit refusal, and generic errors. They also cover the signed POST, transport limits, and no request after a failed baseline.
