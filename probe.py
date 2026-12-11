@@ -71,6 +71,8 @@ def unique_keys(pairs):
 
 
 class LabClient:
+    commands = COMMANDS
+
     def __init__(self, endpoint, key, secret):
         self.endpoint = endpoint
         self.key = key
@@ -79,7 +81,7 @@ class LabClient:
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
 
     def post(self, command, params):
-        if command not in COMMANDS:
+        if command not in self.commands:
             raise ValueError("unsupported probe command")
         body = signed_form(command, params, self.key, self.secret, datetime.now(timezone.utc))
         request = Request(self.endpoint, data=body, method="POST", headers={

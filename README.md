@@ -2,7 +2,7 @@
 
 A read-only lab probe for **Apache CloudStack Kubernetes Service (CKS)**. It checks whether one lab identity can call `listKubernetesClusters` before or after an operator enables CKS globally. Run it with separate standard and beta accounts to see whether their effective API access matches the rollout plan.
 
-**It changes nothing.** It does not enable CKS, edit roles, provision clusters, or retrieve kubeconfigs. An accepted empty list is a valid result; it does not establish provisioning readiness or certify isolation. This is an independent experiment, not an Apache CloudStack project.
+**`probe.py` changes nothing.** It does not enable CKS, edit roles, provision clusters, or retrieve kubeconfigs. An accepted empty list is a valid result; it does not establish provisioning readiness or certify isolation. This is an independent experiment, not an Apache CloudStack project.
 
 ## Quick start
 
@@ -29,6 +29,10 @@ Example output:
 - **Exit codes:** `0` matched the expectation; `1` conclusive mismatch; `2` inconclusive or invalid invocation. A generic HTTP 401, unknown response, or unavailable API is not evidence that the beta boundary is working.
 
 See the [lab runbook](docs/runbook.md) for the before/after matrix and troubleshooting, and the [decision record](docs/design.md) for why account roles are the primary rollout control.
+
+## Install or activate a project gate
+
+See [project activation and rollback](docs/activation.md) for the manifest and `activate_project.py`. It verifies the project and role by UUID plus exact name, previews changes by default, and manages only the dedicated project rule. Global activation and account roles are separate.
 
 ## Validate offline
 

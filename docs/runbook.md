@@ -1,5 +1,7 @@
 # Lab runbook: observe a closed-beta rollout
 
+To install the closed gate and later open or close it from the CLI, follow [project activation and rollback](activation.md). This runbook describes the independent member checks.
+
 ## Set up the control cases
 
 Use a disposable, non-production CloudStack installation with no customer data, supported security updates, and time synchronized with the machine running the probe. Here, *isolated* describes the test installation, not a CloudStack Isolated Network. Use a short-lived lab API key for each standard or beta identity; don't use root or domain administrator keys. The TLS certificate must chain to a CA trusted by Python. For a private CA, supply the approved CA bundle via `SSL_CERT_FILE`; never disable certificate verification.
